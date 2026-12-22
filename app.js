@@ -28,7 +28,15 @@ function isoWeek(d) {
   return [t.getUTCFullYear(), Math.ceil(((t - y0) / 864e5 + 1) / 7)];
 }
 let toastT;
-function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2400); }
+function toast(msg, action) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT);
+  if (action) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "tact"; b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; clearTimeout(toastT); action.fn(); };
+    t.appendChild(b);
+  }
+  toastT = setTimeout(() => t.hidden = true, action ? 6000 : 2400);
+}
 function genPassword() {
   const a = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const r = new Uint32Array(12); crypto.getRandomValues(r);
@@ -429,7 +437,8 @@ function buildGrid() {
       '<textarea class="txt" rows="1" id="t' + s + '" maxlength="500" placeholder="Su cosa hai lavorato?" aria-label="Attività ' + slotTime(s) + '–' + slotEnd(s) + '"></textarea>' +
       '<span class="side"><input class="cp" id="c' + s + '" placeholder="Cliente / progetto" aria-label="Cliente e progetto ' + slotTime(s) + '">' +
       '<button class="lun" id="l' + s + '" aria-pressed="false" title="Segna come pausa pranzo">Pranzo</button>' +
-      '<button class="rep" id="r' + s + '" title="Copia la fascia precedente" aria-label="Copia la fascia precedente"' + (s === 0 ? " disabled" : "") + '>↑</button></span>' +
+      '<button class="rep" id="r' + s + '" title="Copia la fascia precedente" aria-label="Copia la fascia precedente"' + (s === 0 ? " disabled" : "") + '>↑</button>' +
+      '<button class="clr" id="x' + s + '" title="Svuota la fascia" aria-label="Svuota la fascia ' + slotTime(s) + '">×</button></span>' +
       '<span class="ty" id="y' + s + '" hidden></span>';
     grid.appendChild(row);
     const txt = row.querySelector(".txt"), sel = row.querySelector(".cp");
@@ -440,6 +449,7 @@ function buildGrid() {
       applyCp(s, v);
     });
     row.querySelector(".lun").addEventListener("click", () => { const e = dayMap()[s]; setSlot(s, { is_lunch: !(e && e.is_lunch) }); });
+    row.querySelector(".clr").addEventListener("click", () => clearSlot(s));
     row.querySelector(".rep").addEventListener("click", () => {
       const p = dayMap()[s - 1];
       if (!p || !filled(p)) { toast("La fascia precedente è vuota"); return; }
@@ -448,6 +458,18 @@ function buildGrid() {
     });
   });
   let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => document.querySelectorAll(".row .txt").forEach(grow), 150); });
+}
+/* svuota la fascia (testo, cliente, progetto, pranzo, tipologia) con possibilità di annullare */
+const EMPTY = { description: "", client_id: null, project_id: null, subproject_id: null, is_lunch: false, type_id: null };
+function clearSlot(s) {
+  const e = dayMap()[s]; if (!filled(e)) return;
+  const prev = {}; Object.keys(EMPTY).forEach(k => prev[k] = e[k] ?? EMPTY[k]);
+  const day = S.cur;
+  setSlot(s, EMPTY); paintRow(s, true);
+  toast("Fascia " + slotTime(s) + "–" + slotEnd(s) + " svuotata", { label: "Annulla", fn: async () => {
+    if (iso(S.cur) !== iso(day)) await goDay(day, false);
+    setSlot(s, prev); paintRow(s, true);
+  } });
 }
 function grow(el) { el.style.height = "auto"; el.style.height = (el.scrollHeight + 2) + "px"; }
 function applyCp(s, v) {
@@ -651,7 +673,14 @@ $("qaForm").addEventListener("submit", async e => {
 });
 /* i nomi dei clienti sono sempre in maiuscolo */
 const upName = v => String(v || "").trim().toLocaleUpperCase("it-IT");
+const nameKey = t => norm(t).replace(/[^a-z0-9]+/g, "");
+function clientDup(name, exceptId) {
+  const k = nameKey(name); if (!k) return null;
+  return S.clients.find(c => c.id !== exceptId && nameKey(c.name) === k) || null;
+}
+const dupMsg = c => "Il cliente «" + c.name + "» esiste già" + (c.archived ? " ma è archiviato: spunta “Mostra archiviati” e riattivalo." : ": scegli quello invece di crearne uno nuovo.");
 async function addClient(name, kind) {
+  const d = clientDup(name); if (d) throw new Error(dupMsg(d));
   const row = { name: upName(name), created_by: S.me.id }; if (S.kindOn) row.kind = kind || null;
   const { data, error } = await sb.from("clients").insert(row).select().single();
   if (error) throw new Error(error.code === "23505" ? "Esiste già un cliente con questo nome." : "Non sono riuscito ad aggiungere il cliente.");
@@ -1224,8 +1253,14 @@ function renderClients() {
     ? "Tutti possono aggiungere, rinominare e archiviare clienti, progetti e sottoprogetti: gli archiviati spariscono dai menu ma restano nei resoconti. Solo tu puoi eliminarli, e solo se non sono mai stati usati."
     : "Puoi aggiungere, rinominare e archiviare clienti, progetti e sottoprogetti. Gli archiviati spariscono dai menu ma restano nei resoconti.";
   const showArch = $("showArchived").checked, box = $("clist"); box.innerHTML = "";
-  const list = S.clients.filter(c => showArch || !c.archived);
-  if (!list.length) { box.innerHTML = '<div class="empty">Ancora nessun cliente. Scrivi un nome qui sopra e premi “Aggiungi cliente”.</div>'; return; }
+  const q = nameKey($("clientSearch").value);
+  const hit = c => !q || nameKey(c.name).includes(q);
+  const list = S.clients.filter(c => (showArch || !c.archived) && hit(c));
+  const hiddenArch = q && !showArch ? S.clients.filter(c => c.archived && hit(c)) : [];
+  $("clientCount").textContent = q ? (list.length === 1 ? "1 cliente trovato" : list.length + " clienti trovati") : "";
+  if (!S.clients.length) { box.innerHTML = '<div class="empty">Ancora nessun cliente. Scrivi un nome qui sopra e premi “Aggiungi cliente”.</div>'; return; }
+  if (hiddenArch.length) box.insertAdjacentHTML("beforeend", '<div class="note">Tra gli archiviati: ' + hiddenArch.map(c => "<b>" + esc(c.name) + "</b>").join(", ") + ". Spunta “Mostra archiviati” per vederli.</div>");
+  if (!list.length) { box.insertAdjacentHTML("beforeend", '<div class="empty">Nessun cliente corrisponde a “' + esc($("clientSearch").value.trim()) + '”.</div>'); return; }
   list.forEach(c => {
     const el = document.createElement("div"); el.className = "client" + (c.archived ? " arch" : ""); el.style.setProperty("--chip", chip(c.id));
     const head = document.createElement("div"); head.className = "chead";
@@ -1339,6 +1374,7 @@ function itemActs(table, item) {
     holder.replaceWith(inp); inp.focus(); inp.select();
     const done = async ok => {
       const v = table === "clients" ? upName(inp.value) : inp.value.trim();
+      if (ok && v && v !== item.name && table === "clients" && clientDup(v, item.id)) { toast(dupMsg(clientDup(v, item.id))); renderClients(); return; }
       if (ok && v && v !== item.name) {
         const { error } = await sb.from(table).update({ name: v }).eq("id", item.id);
         if (error) toast(error.code === "23505" ? "Nome già usato" : "Non sono riuscito a rinominare"); else item.name = v;
@@ -1367,6 +1403,14 @@ function itemActs(table, item) {
   a.append(ren, arc); if (isAdmin()) a.append(del); return a;
 }
 $("showArchived").onchange = renderClients;
+$("clientSearch").addEventListener("input", renderClients);
+function checkNewClient() {
+  const d = clientDup($("newClient").value), m = $("newClientErr");
+  m.hidden = !d; if (d) m.textContent = dupMsg(d);
+  $("newClient").classList.toggle("bad", !!d);
+  return d;
+}
+$("newClient").addEventListener("input", checkNewClient);
 function resetNewKind() { const k = kindPicker(""); $("newKind").replaceChildren(...k.childNodes); $("newKind").dataset.v = "";
   $("newKind").querySelectorAll("button").forEach(b => b.onclick = () => { $("newKind").dataset.v = b.textContent === "Privato" ? "privato" : "commerciale"; $("newKind").classList.remove("need"); $("newKind").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false")); }); }
 resetNewKind();
@@ -1378,9 +1422,11 @@ $("addTypeForm").addEventListener("submit", async e => {
 });
 $("addClientForm").addEventListener("submit", async e => {
   e.preventDefault(); const v = $("newClient").value.trim(); if (!v) return;
+  if (checkNewClient()) { $("newClient").focus(); return; }
   const kind = $("newKind").dataset.v;
   if (S.kindOn && !kind) { $("newKind").classList.add("need"); return toast("Indica se il cliente è commerciale o privato"); }
-  try { await addClient(v, kind); $("newClient").value = ""; resetNewKind(); renderClients(); toast("Cliente aggiunto"); } catch (err) { toast(err.message); }
+  try { await addClient(v, kind); $("newClient").value = ""; checkNewClient(); resetNewKind(); renderClients(); toast("Cliente aggiunto"); }
+  catch (err) { $("newClientErr").textContent = err.message; $("newClientErr").hidden = false; }
 });
 
 /* ---------- Team ---------- */

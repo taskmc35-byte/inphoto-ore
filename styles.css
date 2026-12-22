@@ -45,10 +45,10 @@ h3 { font-size:17px; font-weight:700; }
 .iconbtn { border:1px solid var(--line); background:var(--surface); border-radius:var(--radius); width:42px; height:42px; display:grid; place-items:center; font-size:22px; line-height:1; flex:none; }
 .field { display:flex; flex-direction:column; gap:5px; min-width:0; }
 .field > span { font-family:var(--f-display); font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
-.field input, .field select, .addrow input {
+.field input, .field select, .addrow input, .cfind input[type=search] {
   border:1px solid var(--line); background:var(--surface); border-radius:var(--radius); height:44px; padding:0 12px; min-width:0; width:100%;
 }
-.field input:focus, .field select:focus, .addrow input:focus { border-color:var(--accent); outline:none; }
+.field input:focus, .field select:focus, .addrow input:focus, .cfind input[type=search]:focus { border-color:var(--accent); outline:none; }
 .form { display:flex; flex-direction:column; gap:14px; }
 .frow { display:flex; gap:10px; flex-wrap:wrap; }
 .frow > .field { flex:1 1 160px; }
@@ -390,3 +390,18 @@ body.noscroll { overflow:hidden; }
 /* nomi dei clienti sempre in maiuscolo mentre si scrivono */
 #newClient, #qaNewClient, input.upper { text-transform:uppercase; }
 #newClient::placeholder, #qaNewClient::placeholder { text-transform:none; }
+
+/* svuota fascia */
+.clr { border:0; background:none; color:var(--accent); width:30px; height:38px; border-radius:7px; font-size:22px; line-height:1; flex:none; font-weight:600; }
+.clr:hover { background:var(--accent-soft); }
+.row:not(.filled):not(.lunch) .clr { visibility:hidden; }
+@media (max-width:680px) { .clr { height:40px; width:34px; } }
+.toast:not([hidden]) { display:flex; align-items:center; gap:14px; }
+.toast .tact { flex:none; background:none; border:0; color:inherit; font:inherit; font-weight:700; text-decoration:underline; text-underline-offset:3px; padding:4px 2px; }
+/* ricerca clienti e doppioni */
+.cfind { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.cfind input[type=search] { flex:1 1 220px; min-width:0; }
+.ccount { font-size:13px; color:var(--muted); }
+.formerr { margin:-4px 0 0; color:var(--accent); font-size:14px; }
+.formerr[hidden] { display:none; }
+#newClient.bad { border-color:var(--accent); }
