@@ -78,6 +78,7 @@ const S = {
   cur: today0(), view: "day",
   days: {},            // "YYYY-MM-DD" -> { slot: entry }
   loadedWeeks: new Set(),
+  uid: null,           // di chi sono le ore mostrate nel Giorno (l'admin può aprire quelle degli altri)
   sumPeriod: "week", sumRef: today0(),
 };
 const isAdmin = () => S.me && S.me.role === "admin";
@@ -131,7 +132,7 @@ async function start() {
     authMsg("Questo account non è attivo. Parla con l'amministratore.");
     return;
   }
-  S.me = prof;
+  S.me = prof; S.uid = prof.id;
   $("auth").hidden = true; $("app").hidden = false;
   document.querySelectorAll("[data-admin]").forEach(el => el.hidden = !isAdmin());
   $("who").textContent = prof.full_name + (isAdmin() ? " · amministratore" : "");
@@ -173,6 +174,7 @@ async function loadLookups() {
   S.stypes = new Map();
   (S.subOn && S.typesOn && !sl.error ? sl.data : []).forEach(x => { if (!S.stypes.has(x.subproject_id)) S.stypes.set(x.subproject_id, new Set()); S.stypes.get(x.subproject_id).add(x.type_id); });
   document.querySelectorAll("[data-sub]").forEach(el => el.hidden = !(S.subOn && S.subs.length));
+  fillDayUser();
 }
 /* tipologie di un progetto, nell'ordine dell'elenco */
 const projTypes = pid => { const set = S.ptypes?.get(pid); return set ? S.types.filter(t => set.has(t.id)).map(t => t.id) : []; };
@@ -485,7 +487,7 @@ const lunchOf = ds => Object.values(S.days[ds] || {}).filter(e => e && e.is_lunc
 async function loadWeek(d) {
   const m = monday(d), key = iso(m);
   if (S.loadedWeeks.has(key)) return;
-  const { data, error } = await sb.from("entries").select("*").eq("user_id", S.me.id)
+  const { data, error } = await sb.from("entries").select("*").eq("user_id", S.uid)
     .gte("day", key).lte("day", iso(addDays(m, 6)));
   if (error) { setSync("Non riesco a caricare i dati: controlla la connessione", true); return; }
   // rimpiazza la settimana con i dati del server, tenendo le fasce modificate e non ancora salvate
@@ -498,6 +500,33 @@ async function loadWeek(d) {
   S.loadedWeeks.add(key);
 }
 
+/* ---------- Admin: ore di un'altra persona ---------- */
+function fillDayUser() {
+  if (!isAdmin()) return;
+  const others = S.profiles.filter(p => p.id !== S.me.id).sort((a, b) => a.full_name.localeCompare(b.full_name, "it"));
+  $("dayUser").innerHTML = '<option value="' + S.me.id + '">Le mie ore</option>' +
+    others.map(p => '<option value="' + p.id + '">' + esc(p.full_name) + (p.deleted_at ? " (account eliminato)" : !p.active ? " (disattivato)" : "") + "</option>").join("");
+  $("dayUser").value = S.uid;
+}
+$("dayUser").onchange = () => setDayUser($("dayUser").value);
+$("backMine").onclick = () => setDayUser(S.me.id);
+async function flushPending() {
+  const jobs = [];
+  pending.forEach((t, key) => { clearTimeout(t); const [ds, sl] = key.split("|"); jobs.push(save(ds, Number(sl))); });
+  await Promise.all(jobs);
+}
+async function setDayUser(uid, day, scroll) {
+  if (uid !== S.uid) {
+    await flushPending();
+    S.uid = uid; S.days = {}; S.loadedWeeks.clear();
+  }
+  const other = S.uid !== S.me.id;
+  $("view-day").classList.toggle("other", other);
+  $("otherBar").hidden = !other;
+  if (other) $("otherName").textContent = profileById(S.uid)?.full_name || "—";
+  $("dayUser").value = S.uid;
+  await goDay(day || S.cur, scroll);
+}
 async function goDay(d, scroll) {
   S.cur = d;
   renderDayHead();
@@ -560,11 +589,13 @@ function updateTotals() {
 }
 function scrollToStart() {
   requestAnimationFrame(() => {
-    const n = new Date(), s = iso(S.cur) === iso(n) ? n.getHours() * 2 + (n.getMinutes() >= 30 ? 1 : 0) : 18;
-    const row = $("grid").children[s]; if (!row) return;
-    const st = $("dayStick"), off = (parseFloat(getComputedStyle(st).top) || 0) + st.getBoundingClientRect().height + 8;
-    window.scrollTo({ top: Math.max(0, row.getBoundingClientRect().top + scrollY - off), behavior: "auto" });
+    const n = new Date(); scrollToSlot(iso(S.cur) === iso(n) ? n.getHours() * 2 + (n.getMinutes() >= 30 ? 1 : 0) : 18);
   });
+}
+function scrollToSlot(s) {
+  const row = $("grid").children[s]; if (!row) return;
+  const st = $("dayStick"), off = (parseFloat(getComputedStyle(st).top) || 0) + st.getBoundingClientRect().height + 8;
+  window.scrollTo({ top: Math.max(0, row.getBoundingClientRect().top + scrollY - off), behavior: "auto" });
 }
 $("prev").onclick = () => goDay(addDays(S.cur, -1));
 $("next").onclick = () => goDay(addDays(S.cur, 1));
@@ -577,7 +608,7 @@ let inflight = 0, failed = 0;
 function setSync(t, err) { const s = $("sync"); s.textContent = t; s.classList.toggle("err", !!err); }
 function setSlot(s, patch) {
   const ds = iso(S.cur), map = dayMap(ds);
-  const base = map[s] || { user_id: S.me.id, day: ds, slot: s, description: "", client_id: null, project_id: null, subproject_id: null, is_lunch: false, type_id: null };
+  const base = map[s] || { user_id: S.uid, day: ds, slot: s, description: "", client_id: null, project_id: null, subproject_id: null, is_lunch: false, type_id: null };
   const e = Object.assign({}, base, patch);
   if (!filled(e)) delete map[s]; else map[s] = e;
   if (patch.description === undefined) paintRow(s, false); else {
@@ -593,15 +624,16 @@ async function save(ds, s) {
   const key = ds + "|" + s; pending.delete(key); inflight++;
   const e = (S.days[ds] || {})[s];
   let error;
-  if (!e) ({ error } = await sb.from("entries").delete().eq("user_id", S.me.id).eq("day", ds).eq("slot", s));
+  if (!e) ({ error } = await sb.from("entries").delete().eq("user_id", S.uid).eq("day", ds).eq("slot", s));
   else {
-    const row = { user_id: S.me.id, day: ds, slot: s, description: (e.description || "").slice(0, 500),
+    const row = { user_id: S.uid, day: ds, slot: s, description: (e.description || "").slice(0, 500),
       client_id: e.client_id, project_id: e.project_id, is_lunch: !!e.is_lunch };
     if (S.typeCol) row.type_id = e.is_lunch ? null : (e.type_id || null);
     if (S.subOn) row.subproject_id = e.project_id ? (e.subproject_id || null) : null;
     ({ error } = await sb.from("entries").upsert(row, { onConflict: "user_id,day,slot" }));
   }
   inflight--;
+  if (error && error.code === "42501" && S.uid !== S.me.id) { setSync("Non puoi ancora modificare le ore degli altri: va eseguito lo script SQL sul database.", true); return; }
   if (error) { failed++; setSync("Salvataggio non riuscito: controlla la connessione. Riprovo…", true); setTimeout(() => { if (!pending.has(key)) { pending.set(key, 0); save(ds, s); } }, 4000); return; }
   if (!inflight && !pending.size) setSync("Salvato");
 }
@@ -763,7 +795,7 @@ async function applyRange(onlyEmpty) {
   for (let s = a; s < b; s++) {
     if (onlyEmpty && filled(map[s])) continue;
     const key = ds + "|" + s; clearTimeout(pending.get(key)); pending.delete(key);
-    const e = { user_id: S.me.id, day: ds, slot: s, description: txt, client_id, project_id, is_lunch: lunch };
+    const e = { user_id: S.uid, day: ds, slot: s, description: txt, client_id, project_id, is_lunch: lunch };
     if (S.subOn) e.subproject_id = subproject_id;
     if (S.typeCol) e.type_id = lunch || !project_id ? null : (RT && slotTypes(project_id, subproject_id).includes(RT) ? RT : typeFor(project_id, null, subproject_id));
     map[s] = e; rows.push(e);
@@ -772,7 +804,10 @@ async function applyRange(onlyEmpty) {
   setSync("Salvataggio…");
   const { error } = await sb.from("entries").upsert(rows, { onConflict: "user_id,day,slot" });
   $("rngOk").disabled = false;
-  if (error) { setSync("Salvataggio non riuscito: controlla la connessione", true); return err("Non sono riuscito a salvare. Controlla la connessione e riprova."); }
+  if (error) {
+    if (error.code === "42501" && S.uid !== S.me.id) { setSync("Non puoi ancora modificare le ore degli altri", true); return err("Per modificare le ore degli altri va prima eseguito lo script SQL sul database."); }
+    setSync("Salvataggio non riuscito: controlla la connessione", true); return err("Non sono riuscito a salvare. Controlla la connessione e riprova.");
+  }
   setSync("Salvato");
   $("rng").hidden = true; renderDay();
   toast(rows.length ? "Compilate " + rows.length + " fasce (" + fmtH(rows.length / 2) + ")" : "Nessuna fascia vuota da compilare");
@@ -1043,11 +1078,17 @@ function renderDetail() {
   if (!b.length) { $("detail").innerHTML = '<tbody><tr><td class="note">Nessuna riga.</td></tr></tbody>'; $("moreRows").hidden = true; return; }
   let h = '<thead><tr><th>Data</th><th>Persona</th><th>Orario</th><th class="num">Ore</th><th>Cliente</th><th>Progetto</th><th>Descrizione</th></tr></thead><tbody>';
   b.slice(0, R.shown).forEach(r => {
-    h += '<tr><td class="mono">' + fmtDate(r.day) + '</td><td class="nw">' + esc(profileById(r.user_id)?.full_name || "—") + '</td><td class="mono">' + slotTime(r.startSlot) + "–" + slotEnd(r.endSlot) +
+    h += '<tr data-u="' + r.user_id + '" data-d="' + r.day + '" data-s="' + r.startSlot + '" title="Apri questa giornata per modificarla"><td class="mono">' + fmtDate(r.day) + '</td><td class="nw">' + esc(profileById(r.user_id)?.full_name || "—") + '</td><td class="mono">' + slotTime(r.startSlot) + "–" + slotEnd(r.endSlot) +
       '</td><td class="num">' + fmtH(r.hours).replace(" h", "") + '</td><td><span class="chip" style="--chip:' + chip(r.client_id) + '">' + esc(clientName(r.client_id)) + '</span></td><td>' + esc(projFull(r.project_id, r.subproject_id)) + (S.typesOn && slotTypeName(r) ? '<div class="tsmall">' + esc(slotTypeName(r)) + '</div>' : "") +
       '</td><td class="desc">' + esc(r.description || "") + "</td></tr>";
   });
   $("detail").innerHTML = h + "</tbody>";
+  $("detail").querySelectorAll("tbody tr[data-u]").forEach(tr => tr.onclick = async () => {
+    show("day"); await setDayUser(tr.dataset.u, parse(tr.dataset.d), false);
+    const sl = Number(tr.dataset.s), row = $("grid").children[sl];
+    setTimeout(() => scrollToSlot(Math.max(0, sl - 1)), 60);
+    if (row) { row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 1800); }
+  });
   $("moreRows").hidden = b.length <= R.shown;
   $("moreRows").textContent = "Mostra altre righe (" + (b.length - R.shown) + " rimanenti)";
 }

@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Source+Sans+3:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <script>try{var t=localStorage.getItem("inphoto-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
-<link rel="stylesheet" href="styles.css?v=20261222a">
+<link rel="stylesheet" href="styles.css?v=20261222b">
 </head>
 <body>
 
@@ -66,7 +66,12 @@
 
   <!-- ---------- Giorno ---------- -->
   <section id="view-day" class="view">
+    <div class="duser" data-admin hidden>
+      <label for="dayUser">Ore di</label>
+      <select id="dayUser"></select>
+    </div>
     <div class="sticky" id="dayStick">
+      <p class="dwarn" id="otherBar" role="status" hidden>Stai modificando le ore di <b id="otherName"></b> <button type="button" class="linkbtn" id="backMine">Torna alle mie</button></p>
       <h1 class="date-title" id="dayTitle">—</h1>
       <div class="nav">
         <button class="iconbtn" id="prev" aria-label="Giorno precedente">‹</button>
@@ -318,8 +323,8 @@
 
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="config.js?v=20261222a"></script>
+<script src="config.js?v=20261222b"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="app.js?v=20261222a"></script>
+<script src="app.js?v=20261222b"></script>
 </body>
 </html>

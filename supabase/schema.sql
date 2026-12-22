@@ -242,3 +242,15 @@ begin new.name := upper(btrim(new.name)); return new; end; $$;
 drop trigger if exists clients_upper_name on public.clients;
 create trigger clients_upper_name before insert or update of name on public.clients
   for each row execute function private.clients_upper_name();
+
+-- ---------- L'admin corregge le fasce di tutti ----------
+drop policy if exists "admin inserisce fasce di tutti" on public.entries;
+drop policy if exists "admin modifica fasce di tutti" on public.entries;
+drop policy if exists "admin cancella fasce di tutti" on public.entries;
+
+create policy "admin inserisce fasce di tutti" on public.entries
+  for insert to authenticated with check ((select private.is_admin()));
+create policy "admin modifica fasce di tutti" on public.entries
+  for update to authenticated using ((select private.is_admin())) with check ((select private.is_admin()));
+create policy "admin cancella fasce di tutti" on public.entries
+  for delete to authenticated using ((select private.is_admin()));
